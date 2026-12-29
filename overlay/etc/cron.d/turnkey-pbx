@@ -1,0 +1,5 @@
+# every night: look for modules with security faults, update them and send an
+# email to the administrator (the update runs with the rights of FreePBX)
+SHELL=/bin/bash
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+17 3 * * * asterisk sleep $((RANDOM \% 3600)); fwconsole ma listonline --sendemail -q >/dev/null 2>&1

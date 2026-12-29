@@ -1,0 +1,8 @@
+[Unit]
+Description=Watch the TurnKey certificate for the telephone system
+
+[Path]
+PathChanged=/etc/ssl/private/cert.pem
+
+[Install]
+WantedBy=multi-user.target

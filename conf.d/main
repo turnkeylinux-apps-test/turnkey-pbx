@@ -1,0 +1,154 @@
+#!/bin/bash -ex
+
+# --- versions
+ASTERISK=22.12.0
+# open source modules, besides those that come with the package
+MODULES=(arimanager asteriskinfo blacklist callback callforward callwaiting
+    contactmanager daynight directory donotdisturb manager miscapps miscdests
+    missedcall outroutemsg presencestate printextensions queueprio
+    setcid timeconditions vmblast weakpasswords webrtc)
+
+LIB=/usr/local/lib/turnkey-pbx
+CACHE=/var/cache/turnkey-pbx
+WEB=/var/www/html
+export DEBIAN_FRONTEND=noninteractive HOME=/root
+
+chmod 755 $LIB/asterisk-build $LIB/freepbx-verify
+find /usr/local/sbin -name 'turnkey-pbx-*' -exec chmod 755 {} +
+
+# --- Asterisk
+groupadd --system asterisk
+useradd --system --gid asterisk --home-dir /var/lib/asterisk --no-create-home \
+    --shell /bin/bash --comment Asterisk asterisk
+mkdir -p $CACHE
+[[ -e $(echo $CACHE/turnkey-pbx-engine_$ASTERISK-*.deb) ]] \
+    || $LIB/asterisk-build $ASTERISK $CACHE
+apt-get install -y -q $CACHE/turnkey-pbx-engine_$ASTERISK-*_amd64.deb
+asterisk -V | grep -F "Asterisk $ASTERISK"
+install -d -o asterisk -g asterisk /etc/asterisk /var/run/asterisk
+chown -R asterisk:asterisk /var/lib/asterisk /var/spool/asterisk /var/log/asterisk
+echo 'd /run/asterisk 0755 asterisk asterisk' >/etc/tmpfiles.d/turnkey-pbx.conf
+
+# --- FreePBX, checked before running it
+SRC=/usr/local/src/freepbx
+curl -fsSL --retry 3 -o /tmp/freepbx.tgz \
+    https://mirror.freepbx.org/modules/packages/freepbx/freepbx-17.0-latest.tgz
+tar -xzf /tmp/freepbx.tgz -C /usr/local/src
+rm /tmp/freepbx.tgz
+$LIB/freepbx-verify $SRC
+
+rm -f $WEB/index.html
+install -d -o asterisk -g asterisk -m 700 /var/lib/php/turnkey-pbx
+cp $SRC/installlib/files/asterisk.conf /etc/asterisk/asterisk.conf
+sed -i "s|^astmoddir.*|astmoddir => /usr/lib/x86_64-linux-gnu/asterisk/modules|" \
+    /etc/asterisk/asterisk.conf
+grep -q x86_64 /etc/asterisk/asterisk.conf
+# the least that Asterisk needs to start; FreePBX then writes its own files
+printf '[modules]\nautoload=yes\n' >/etc/asterisk/modules.conf
+printf '[general]\n[logfiles]\nfull => notice,warning,error,verbose\n' >/etc/asterisk/logger.conf
+printf '[threadpool]\n' >/etc/asterisk/stasis.conf
+cat >/etc/odbcinst.ini <<EOF
+[MySQL]
+Description = MariaDB driver
+Driver = /usr/lib/x86_64-linux-gnu/odbc/libmaodbc.so
+FileUsage = 1
+EOF
+chown -R asterisk:asterisk /etc/asterisk
+
+service mariadb start
+runuser -u asterisk -- /usr/sbin/asterisk
+for _ in $(seq 30); do
+    runuser -u asterisk -- asterisk -rx 'core waitfullybooted' && break; sleep 1
+done
+cd $SRC
+# the installer ends with code 1 even when all went well
+./install --no-interaction --dbuser=root --dbpass= \
+    --astmoddir=/usr/lib/x86_64-linux-gnu/asterisk/modules | tee /tmp/install.log || true
+grep -q 'You have successfully installed FreePBX' /tmp/install.log
+cd /
+fwconsole ma upgradeall
+fwconsole ma downloadinstall "${MODULES[@]}"
+# its correction GHSA-7wg2-66mh-g7mg is not yet in the stable list
+fwconsole ma downloadinstall pinsets --edge
+fwconsole sounds --install it
+
+# music on hold: OpSound, Creative Commons BY-SA 3.0 (credits in the archive)
+MOH=asterisk-moh-opsound-wav-2.03.tar.gz
+curl -fsSL --retry 3 -o /tmp/$MOH \
+    https://downloads.asterisk.org/pub/telephony/sounds/releases/$MOH
+echo "449fb810d16502c3052fedf02f7e77b36206ac5a145f3dacf4177843a2fcb538  /tmp/$MOH" \
+    | sha256sum -c
+runuser -u asterisk -- tar -xzf /tmp/$MOH -C /var/lib/asterisk/moh
+rm /tmp/$MOH
+
+PBX="runuser -u asterisk -- php $LIB/pbx.php"
+# no usage data to Sangoma; the interfaces of the engine only on this machine,
+# except the encrypted port of the browser phones
+$PBX settings <<EOF
+{"BROWSER_STATS": 0, "RSSFEEDS": "", "ARI_ALLOWED_ORIGINS": "localhost:8088",
+ "HTTPTLSBINDADDRESS": "0.0.0.0", "NODEJSBINDADDRESS": "127.0.0.1",
+ "FREEPBX_SYSTEM_IDENT": "TurnKey PBX"}
+EOF
+$PBX sip <<<'{"udp": true, "tcp": true, "tls": true}'
+$PBX vulnerable </dev/null
+
+# the installer writes the public address of the machine where it runs
+ADDRESS=$($PBX nat <<<'{}' | jq -r .address)
+$PBX nat <<<'{"address": "", "networks": ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"]}'
+sed -i 's|^bindaddr = .*|bindaddr = 127.0.0.1|' /etc/asterisk/manager.conf
+grep -q '^bindaddr = 127.0.0.1' /etc/asterisk/manager.conf
+sed -i 's|^Socket=.*|Socket=/run/mysqld/mysqld.sock|' /etc/odbc.ini
+grep -q /run/mysqld /etc/odbc.ini
+echo 'fail2ban => notice,security' >/etc/asterisk/logger_logfiles_custom.conf
+install -o asterisk -g asterisk -m 640 /dev/null /var/log/asterisk/fail2ban
+install -o asterisk -g asterisk -m 640 /dev/null /var/log/asterisk/freepbx_security.log
+fwconsole reload
+
+# --- nothing off, commercial, or with a bad signature
+fwconsole ma list | tee /tmp/modules
+[[ $(grep -c '| Enabled .*| Sangoma ' /tmp/modules) -ge 55 ]]
+if grep '^| ' /tmp/modules | grep -v '^| Module \|^| builtin ' \
+        | grep -v '| Enabled .*GPL.*| Sangoma '; then
+    echo "module not accepted" >&2
+    exit 1
+fi
+
+# --- stop
+fwconsole stop
+# rewrite what still holds the old values: the table and the log of InnoDB
+mariadb asterisk -e 'OPTIMIZE TABLE kvstore_Sipsettings'
+SIZE=$(mariadb -Ne 'SELECT @@innodb_log_file_size')
+mariadb -e "SET GLOBAL innodb_fast_shutdown=0; SET GLOBAL innodb_log_file_size=$((SIZE + 4194304))"
+service mariadb stop
+service mariadb start
+service mariadb stop
+
+# --- web server; Adminer stays with the PHP module of Apache
+a2enmod proxy_fcgi rewrite expires headers
+a2dissite 000-default || true
+a2ensite turnkey-pbx
+apache2ctl configtest
+
+# one at a time: the systemctl of the build only takes the first name
+systemctl enable freepbx.service
+systemctl enable turnkey-pbx-cert.path
+systemctl enable php8.3-fpm.service
+
+# --- backup
+cat >>/etc/tklbam/overrides <<EOF
+
+# telephone system
+/etc/asterisk
+/var/lib/asterisk
+/var/spool/asterisk
+EOF
+
+# --- no traces of the build: keys, call list, logs, sessions
+rm -rf /usr/local/src/freepbx /root/.gnupg /root/.npm /var/lib/asterisk/.npm \
+    /var/lib/asterisk/.pm2/logs/* /tmp/install.log /tmp/modules \
+    /etc/asterisk/keys/integration /etc/asterisk/keys/*.{key,crt,pem,csr,cfg}
+find /var/log/asterisk -type f -exec truncate -s 0 {} +
+if [[ -n $ADDRESS ]] && grep -rlF -- "$ADDRESS" /etc /var/lib /var/log /var/spool $WEB; then
+    echo "the public address of the build is still there" >&2
+    exit 1
+fi

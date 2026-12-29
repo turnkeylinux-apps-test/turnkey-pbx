@@ -1,0 +1,18 @@
+/var/log/asterisk/full
+/var/log/asterisk/fail2ban
+/var/log/asterisk/*.log
+/var/log/asterisk/queue_log
+{
+    su asterisk asterisk
+    daily
+    rotate 14
+    missingok
+    notifempty
+    compress
+    delaycompress
+    create 0660 asterisk asterisk
+    sharedscripts
+    postrotate
+        runuser -u asterisk -- asterisk -rx 'logger reload' >/dev/null 2>&1 || true
+    endscript
+}

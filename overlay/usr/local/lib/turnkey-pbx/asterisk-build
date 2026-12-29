@@ -1,0 +1,99 @@
+#!/bin/bash
+# Build the package turnkey-pbx-engine from the signed source of Asterisk, because
+# Debian 13 does not have Asterisk. Used while the appliance is made and by
+# turnkey-pbx-update.
+#
+# The options come in part from the build of NethVoice, by Nethesis, GPL-3.0:
+# https://github.com/nethesis/ns8-nethvoice/blob/main/freepbx/Containerfile
+set -euo pipefail
+
+VERSION=${1:?Syntax: asterisk-build VERSION DIRECTORY}
+OUT=$(realpath "${2:?Syntax: asterisk-build VERSION DIRECTORY}")
+LIB=$(dirname "$(realpath "$0")")
+URL=https://downloads.asterisk.org/pub/telephony/asterisk
+REVISION=1
+[[ $VERSION =~ ^22\.[0-9]+\.[0-9]+$ ]] || { echo "only versions 22.x.y" >&2; exit 1; }
+
+export DEBIAN_FRONTEND=noninteractive LC_ALL=C.UTF-8
+WORK=$(mktemp -d /var/tmp/asterisk-build.XXXXXX)
+installed() { dpkg-query -W -f '${db:Status-Abbrev}${Package}:${Architecture}\n' | sed -n 's/^ii //p' | sort; }
+installed >"$WORK/before"
+cleanup() {
+    local new
+    mapfile -t new < <(comm -13 "$WORK/before" <(installed))
+    # only the packages added by this script
+    [[ ${#new[@]} -eq 0 ]] || apt-get purge -y -q "${new[@]}" >/dev/null || true
+    rm -rf "$WORK"
+}
+trap cleanup EXIT
+
+cd "$WORK"
+FILE=asterisk-$VERSION.tar.gz
+for name in "$FILE" "$FILE.asc"; do
+    # a version leaves the first directory when the next one comes out
+    curl -fsSL --retry 3 -o "$name" "$URL/$name" \
+        || curl -fsSL --retry 3 -o "$name" "$URL/old-releases/$name"
+done
+gpgv --keyring "$LIB/asterisk-release.gpg" "$FILE.asc" "$FILE"
+
+apt-get install -y -q --no-install-recommends build-essential pkg-config \
+    patch bzip2 xz-utils libcap-dev libcurl4-openssl-dev libedit-dev \
+    libical-dev libjansson-dev libneon27-dev libogg-dev libspandsp-dev \
+    libspeex-dev libspeexdsp-dev libsqlite3-dev libsrtp2-dev libssl-dev \
+    libsystemd-dev libunbound-dev libvorbis-dev libxml2-dev libxslt1-dev \
+    unixodbc-dev uuid-dev zlib1g-dev >/dev/null
+
+tar -xzf "$FILE"
+cd "asterisk-$VERSION"
+for file in "$LIB/asterisk-patches/$VERSION"-*.patch; do
+    [[ -e $file ]] || continue
+    echo "patch: ${file##*/}"
+    patch --batch --fuzz=0 -p1 <"$file"
+done
+
+./configure --prefix=/usr --sysconfdir=/etc --localstatedir=/var \
+    --libdir=/usr/lib/x86_64-linux-gnu --with-jansson --with-srtp \
+    --with-pjproject-bundled --without-dahdi --without-pri --without-ss7 \
+    --without-x11 --without-gtk2 >"$WORK/configure.log" \
+    || { tail -30 "$WORK/configure.log" >&2; exit 1; }
+make menuselect.makeopts >/dev/null
+# for any processor; the sounds come from FreePBX
+menuselect/menuselect --disable BUILD_NATIVE --disable-category MENUSELECT_CORE_SOUNDS \
+    --disable-category MENUSELECT_EXTRA_SOUNDS --disable-category MENUSELECT_MOH \
+    --disable chan_iax2 --disable chan_unistim --enable app_voicemail --enable cdr_adaptive_odbc \
+    --enable res_odbc --enable func_odbc --enable cel_odbc --enable res_srtp \
+    --enable res_fax_spandsp menuselect.makeopts
+make -j"$(nproc)" >"$WORK/make.log" 2>&1 || { tail -40 "$WORK/make.log" >&2; exit 1; }
+
+ROOT=$WORK/root
+make install DESTDIR="$ROOT" >"$WORK/install.log" 2>&1 || { tail -30 "$WORK/install.log" >&2; exit 1; }
+rm -rf "$ROOT"/var/run "$ROOT"/usr/include "$ROOT"/usr/share/man/man8/{autosupport,safe_asterisk}.8
+for module in cdr_adaptive_odbc res_odbc func_odbc cel_odbc res_srtp chan_pjsip \
+        res_http_websocket res_fax_spandsp app_voicemail app_confbridge app_queue; do
+    [[ -s $ROOT/usr/lib/x86_64-linux-gnu/asterisk/modules/$module.so ]] \
+        || { echo "module not built: $module" >&2; exit 1; }
+done
+install -D -m 644 -t "$ROOT/usr/share/doc/turnkey-pbx-engine" LICENSE COPYING CREDITS README.md
+find "$ROOT/usr" -type f \( -name '*.so*' -o -path '*/sbin/asterisk' \) \
+    -exec strip --strip-unneeded {} + 2>/dev/null || true
+
+mkdir -p "$WORK/debian" "$ROOT/DEBIAN"
+printf 'Source: turnkey-pbx-engine\n\nPackage: turnkey-pbx-engine\nArchitecture: any\n' >"$WORK/debian/control"
+mapfile -t files < <(find "$ROOT/usr" -type f \( -name '*.so*' -o -path '*/sbin/asterisk' \))
+depends=$(cd "$WORK" && dpkg-shlibdeps -O --ignore-missing-info -l"$ROOT/usr/lib/x86_64-linux-gnu" \
+    "${files[@]}" 2>"$WORK/shlibdeps.log" | sed -n 's/^shlibs:Depends=//p')
+[[ $depends == *libssl3* ]] || { cat "$WORK/shlibdeps.log" >&2; exit 1; }
+cat >"$ROOT/DEBIAN/control" <<CONTROL
+Package: turnkey-pbx-engine
+Version: $VERSION-$REVISION
+Architecture: amd64
+Maintainer: TurnKey PBX appliance <root@localhost>
+Section: comm
+Priority: optional
+Depends: $depends
+Conflicts: asterisk
+Description: telephone engine of the TurnKey PBX appliance
+ Asterisk(R) $VERSION, built from the signed source of the project. Asterisk is a
+ trademark of Sangoma US Inc., which does not provide or endorse this package.
+CONTROL
+dpkg-deb --root-owner-group -Zxz -b "$ROOT" "$OUT/turnkey-pbx-engine_$VERSION-${REVISION}_amd64.deb"

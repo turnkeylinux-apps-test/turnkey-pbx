@@ -1,0 +1,85 @@
+#!/usr/bin/python3
+"""Check an extracted FreePBX package before running anything from it
+
+Syntax: freepbx-verify DIRECTORY
+
+The package comes without a signature of its own, but the framework and each
+module inside have a signed list of hashes (module.sig). A file with another
+content stops here, and so does code that is in no list. The only exception is
+the installer, which FreePBX does not sign: it is trusted for coming from
+mirror.freepbx.org over HTTPS.
+"""
+
+import hashlib
+import os
+import re
+import subprocess
+import sys
+
+KEYRING = os.path.join(os.path.dirname(os.path.realpath(__file__)),
+                       "freepbx-modules.gpg")
+MODULES = "amp_conf/htdocs/admin/modules"
+INSTALLER = re.compile(r"install|start_asterisk|(installlib|upgrades|utests)/.*")
+CODE = (".php", ".js", ".sh", ".py", ".pl", ".agi", ".phar", ".so")
+
+
+def hashes(directory):
+    result = subprocess.run(
+        ["gpgv", "--keyring", KEYRING, "--output", "-",
+         os.path.join(directory, "module.sig")],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    if result.returncode:
+        sys.exit(f"bad signature: {directory}\n{result.stderr.decode()}")
+    found = {}
+    _, _, text = result.stdout.decode().partition("[hashes]\n")
+    for line in text.splitlines():
+        match = re.fullmatch(r"(.+) = ([0-9a-f]{64})", line.strip())
+        if match:
+            found[match[1]] = match[2]
+    if not found:
+        sys.exit(f"no hashes: {directory}")
+    return found
+
+
+def files(directory, skip=None):
+    for path, names, entries in os.walk(directory):
+        if skip and os.path.relpath(path, directory) == skip:
+            names[:] = []
+            continue
+        for name in entries:
+            yield os.path.relpath(os.path.join(path, name), directory)
+
+
+def check(directory, skip=None):
+    wanted = hashes(directory)
+    bad = []
+    for name in files(directory, skip):
+        path = os.path.join(directory, name)
+        if name == "module.sig" or (skip and INSTALLER.fullmatch(name)):
+            continue
+        if os.path.islink(path):
+            bad.append(name)
+        elif name in wanted:
+            with open(path, "rb") as fob:
+                if hashlib.file_digest(fob, "sha256").hexdigest() != wanted[name]:
+                    bad.append(name)
+        elif name.endswith(CODE) or os.access(path, os.X_OK):
+            bad.append(name)
+    if bad:
+        sys.exit(f"not as signed in {directory}: {', '.join(bad[:20])}")
+    return len(wanted)
+
+
+def main():
+    if len(sys.argv) != 2:
+        sys.exit(__doc__)
+    top = sys.argv[1]
+    total = check(top, MODULES)
+    names = sorted(os.listdir(os.path.join(top, MODULES)))
+    for name in names:
+        total += check(os.path.join(top, MODULES, name))
+    print(f"FreePBX package: {len(names)} modules, {total} files as signed")
+
+
+if __name__ == "__main__":
+    main()

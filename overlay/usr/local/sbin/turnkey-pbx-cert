@@ -1,0 +1,27 @@
+#!/bin/bash
+# Load the TurnKey certificate in the telephone engine and in the user panel.
+# Started by turnkey-pbx-cert.path when /etc/ssl/private/cert.pem changes.
+set -euo pipefail
+
+CERT=/usr/local/share/ca-certificates/cert.crt
+KEY=/etc/ssl/private/cert.key
+
+# certificate and key are written one after the other
+for _ in {1..10}; do
+    if [[ "$(openssl x509 -noout -pubkey -in "$CERT" 2>/dev/null)" \
+            == "$(openssl pkey -pubout -in "$KEY" 2>/dev/null)" ]]; then
+        jq -n --rawfile key "$KEY" --rawfile certificate "$CERT" \
+            '{key: $key, certificate: $certificate}' \
+            | runuser -u asterisk -- php /usr/local/lib/turnkey-pbx/pbx.php certificate
+        [[ ${1:-} == --no-reload ]] && exit 0
+        if systemctl is-active -q freepbx; then
+            fwconsole reload -q
+            runuser -u asterisk -- asterisk -rx 'module reload http' >/dev/null
+            fwconsole pm2 --restart ucp >/dev/null 2>&1 || true
+        fi
+        exit 0
+    fi
+    sleep 1
+done
+echo "certificate and key do not match: nothing loaded" >&2
+exit 1

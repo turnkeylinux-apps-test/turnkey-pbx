@@ -1,0 +1,7 @@
+[Unit]
+Description=Load the TurnKey certificate in the telephone system
+After=mariadb.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/turnkey-pbx-cert

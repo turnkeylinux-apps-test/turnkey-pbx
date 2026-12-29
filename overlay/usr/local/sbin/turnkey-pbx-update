@@ -1,0 +1,131 @@
+#!/bin/bash
+# Update the telephone system; if something fails go back to the state before.
+#
+# turnkey-pbx-update --check             show what can be updated
+# turnkey-pbx-update --modules           update the FreePBX modules
+# turnkey-pbx-update --engine [VERSION]  compile and install a new Asterisk 22
+# turnkey-pbx-update --rollback          go back to the last saved state
+#
+# Calls in progress end. Saved states are in /var/backups/turnkey-pbx.
+set -euo pipefail
+
+[[ $(id -u) -eq 0 ]] || { echo "turnkey-pbx-update must run as root" >&2; exit 1; }
+SERIES=22
+SAVED=/var/backups/turnkey-pbx
+CACHE=/var/cache/turnkey-pbx
+LIB=/usr/local/lib/turnkey-pbx
+RELEASES=https://downloads.asterisk.org/pub/telephony/asterisk/releases
+FILES=(etc/asterisk etc/freepbx.conf etc/amportal.conf etc/odbc.ini
+    var/www/html var/lib/asterisk var/spool/cron/crontabs/asterisk)
+
+exec 9>/run/lock/turnkey-pbx-update
+flock -n 9 || { echo "another update is running" >&2; exit 1; }
+
+package() { dpkg-query -W -f '${Version}' turnkey-pbx-engine; }
+current() { package | sed 's/-.*//'; }
+latest() {
+    curl -fsSL --retry 2 --max-time 60 $RELEASES/ \
+        | grep -oE "asterisk-$SERIES\.[0-9]+\.[0-9]+\.tar\.gz\"" \
+        | sed 's/asterisk-//; s/\.tar\.gz"//' | sort -uV | tail -1
+}
+
+save() {
+    local name
+    name=$SAVED/$(date +%Y%m%d-%H%M%S)
+    echo "Saving the present state..."
+    install -d -m 700 $SAVED "$name.part"
+    mariadb-dump --single-transaction --routines --add-drop-database \
+        --databases asterisk | zstd -q >"$name.part/asterisk.sql.zst"
+    # sounds and firmware are large and do not change with an update
+    tar -C / --zstd --exclude=var/lib/asterisk/sounds --exclude=var/lib/asterisk/firmware \
+        --exclude='var/lib/asterisk/.npm' --exclude='*.sock' \
+        -cf "$name.part/files.tar.zst" "${FILES[@]}"
+    package >"$name.part/engine"
+    cp $CACHE/turnkey-pbx-engine_"$(package)"_amd64.deb "$name.part/"
+    mv "$name.part" "$name"
+    # the last two are enough
+    find $SAVED -mindepth 1 -maxdepth 1 -type d | sort | head -n -2 | xargs -r rm -rf
+}
+
+restore() {
+    local name
+    name=$(find $SAVED -mindepth 1 -maxdepth 1 -type d ! -name '*.part' 2>/dev/null | sort | tail -1)
+    [[ -n $name ]] || { echo "no saved state" >&2; exit 1; }
+    echo "Going back to the state of $(basename "$name")..."
+    tar -tf "$name/files.tar.zst" >/dev/null
+    systemctl stop freepbx
+    if [[ $(package) != "$(<"$name/engine")" ]]; then
+        dpkg -i "$name"/turnkey-pbx-engine_*.deb
+    fi
+    # whole directories, so that files added by the update go away
+    rm -rf /var/www/html/admin /var/www/html/ucp /etc/asterisk
+    tar -C / -xpf "$name/files.tar.zst"
+    zstd -dc "$name/asterisk.sql.zst" | mariadb
+    systemctl start freepbx
+    fwconsole reload -q
+}
+
+healthy() {
+    # TURNKEY_PBX_FAIL=1 is for the acceptance test of the way back
+    [[ -z ${TURNKEY_PBX_FAIL:-} ]] || return 1
+    local modules page _
+    fwconsole reload -q || return 1
+    for _ in {1..20}; do
+        runuser -u asterisk -- asterisk -rx 'core waitfullybooted' >/dev/null 2>&1 && break
+        sleep 2
+    done
+    runuser -u asterisk -- asterisk -rx 'pjsip show transports' | grep -q 0.0.0.0 || return 1
+    modules=$(fwconsole ma list) || return 1
+    grep -q '| Enabled' <<<"$modules" || return 1
+    if grep -E '\| (Broken|Disabled|Not Installed)' <<<"$modules"; then return 1; fi
+    for page in admin/config.php ucp/index.php; do
+        curl -fsSk --max-time 60 -o /dev/null https://127.0.0.1/$page || return 1
+    done
+}
+
+finish() {
+    # finish COMMAND...: run an update, check, go back if needed
+    if "$@" && healthy; then
+        echo "Updated: everything works."
+        return
+    fi
+    echo "The update failed." >&2
+    restore
+    echo "The system is as it was before." >&2
+    exit 1
+}
+
+modules() { fwconsole ma upgradeall && fwconsole chown -q; }
+
+engine() {
+    dpkg -i $CACHE/turnkey-pbx-engine_"$1"-*_amd64.deb && fwconsole restart -q
+}
+
+case ${1:---check} in
+--check)
+    fwconsole ma showupgrades 2>/dev/null | grep -E '^[|+]|up to date' || true
+    echo "Asterisk $(current), last of the series: $(latest)"
+    ;;
+--modules)
+    save
+    finish modules
+    ;;
+--engine)
+    version=${2:-$(latest)}
+    [[ $version =~ ^$SERIES\.[0-9]+\.[0-9]+$ ]] || { echo "not an Asterisk $SERIES: $version" >&2; exit 1; }
+    if [[ $version == "$(current)" ]]; then
+        echo "Asterisk $version is already installed."
+        exit 0
+    fi
+    echo "Compiling Asterisk $version: up to half an hour. The phones keep working."
+    rm -f $CACHE/turnkey-pbx-engine_"$version"-*_amd64.deb
+    $LIB/asterisk-build "$version" $CACHE
+    save
+    finish engine "$version"
+    ;;
+--rollback) restore ;;
+*)
+    sed -n '4,9s/^# \?//p' "$0" >&2
+    exit 1
+    ;;
+esac

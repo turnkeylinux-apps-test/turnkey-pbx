@@ -1,0 +1,64 @@
+#include <turnkey/base>
+#include <turnkey/mysql>
+
+/* the lamp plan, with PHP 8.3 */
+apache2
+libapache2-mod-evasive
+libapache2-mod-security2
+webmin-apache
+webmin-phpini
+adminer
+libjs-jush
+php8.3-mysql
+libapache2-mod-php8.3
+php8.3-cli
+
+/* FreePBX */
+php8.3-fpm
+php8.3-bcmath
+php8.3-bz2
+php8.3-curl
+php8.3-gd
+php8.3-intl
+php8.3-ldap
+php8.3-mbstring
+php8.3-soap
+php8.3-sqlite3
+php8.3-xml
+php8.3-zip
+nodejs              /* user control panel */
+npm
+sudo
+cron
+at
+gnupg               /* signatures of the modules */
+git
+unixodbc
+odbc-mariadb
+sqlite3
+rsyslog
+
+/* the user control panel compiles a part of itself when it is installed and at
+   its updates */
+g++
+make
+pkg-config
+libicu-dev
+
+/* sounds, voicemail and fax */
+sox
+libsox-fmt-mp3
+mpg123
+lame
+ffmpeg
+ghostscript
+libtiff-tools
+mailutils
+
+/* tools */
+sngrep
+tcpdump
+jq
+dnsutils
+curl
+gpgv

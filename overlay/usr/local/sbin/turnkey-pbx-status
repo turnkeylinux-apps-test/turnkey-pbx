@@ -1,0 +1,51 @@
+#!/bin/bash
+# Show the state of the telephone system. Exit code 1 if something is wrong.
+set -uo pipefail
+
+[[ $(id -u) -eq 0 ]] || { echo "turnkey-pbx-status must run as root" >&2; exit 1; }
+failed=0
+line() {
+    # line ok|no|-- TEXT
+    [[ $1 == no ]] && failed=1
+    printf '[%s] %s\n' "$1" "$2"
+}
+engine() { runuser -u asterisk -- asterisk -rx "$1" 2>/dev/null; }
+
+version=$(engine 'core show version' | grep -oE '^Asterisk [0-9.]+')
+if [[ -n $version ]]; then line ok "telephone engine: $version"; else line no "telephone engine: stopped"; fi
+for item in freepbx:"start of the telephone system" apache2:"web pages" \
+        php8.3-fpm:"web pages" mariadb:"settings and call list" \
+        fail2ban:"failed logins"; do
+    name=${item%%:*}
+    systemctl is-active -q "$name" && state=ok || state=no
+    line $state "$name: ${item#*:}"
+done
+
+echo
+modules=$(fwconsole ma list 2>/dev/null)
+bad=$(awk -F'|' '$2 !~ /Module|builtin/ && NF > 5 && ($4 !~ /Enabled/ || $6 !~ /Sangoma/) {print $2}' <<<"$modules" | xargs)
+count=$(grep -c '| Enabled' <<<"$modules")
+if [[ $count -eq 0 ]]; then
+    line no "FreePBX does not answer"
+elif [[ -n $bad ]]; then
+    line no "modules off, to update or without a good signature: $bad"
+else
+    line ok "$count FreePBX modules, all with a good signature"
+fi
+line -- "phones connected: $(engine 'pjsip show contacts' | grep -cE '^ *Contact: +[^<]')"
+active=$(engine 'core show channels count' | awk '/active call/ {print $1}')
+line -- "calls now: ${active:-0}"
+while read -r text; do line -- "$text"; done < <(turnkey-pbx-nat)
+
+echo
+CERT=/usr/local/share/ca-certificates/cert.crt
+until=$(date -d "$(openssl x509 -noout -enddate -in $CERT | cut -d= -f2)" +%F)
+if ! openssl x509 -noout -checkend 604800 -in $CERT >/dev/null; then
+    line no "certificate: expires on $until"
+elif [[ $(openssl x509 -noout -subject -in $CERT | cut -d= -f2-) \
+        == $(openssl x509 -noout -issuer -in $CERT | cut -d= -f2-) ]]; then
+    line -- "certificate: self-signed, get one with Let's Encrypt"
+else
+    line ok "certificate: valid until $until"
+fi
+exit $failed

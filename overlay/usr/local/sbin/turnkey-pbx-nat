@@ -1,0 +1,45 @@
+#!/bin/bash
+# Public address and local networks of the telephone system: needed for the
+# audio of phones and lines on the other side of the router.
+#
+# turnkey-pbx-nat                              show
+# turnkey-pbx-nat ADDRESS|auto [NETWORK/BITS...]   set
+# turnkey-pbx-nat --off                        no public address
+set -euo pipefail
+
+[[ $(id -u) -eq 0 ]] || { echo "turnkey-pbx-nat must run as root" >&2; exit 1; }
+PRIVATE=(10.0.0.0/8 172.16.0.0/12 192.168.0.0/16)
+pbx() { runuser -u asterisk -- php /usr/local/lib/turnkey-pbx/pbx.php nat; }
+
+if [[ $# -eq 0 ]]; then
+    pbx <<<'{}' | jq -r '"Public address: \(if .address == "" then "none" else .address end)",
+        "Local networks: \(.networks | join(" "))"'
+    exit 0
+fi
+
+address=$1
+shift
+networks=("$@")
+[[ $# -gt 0 ]] || networks=("${PRIVATE[@]}")
+case $address in
+--off) address= ;;
+auto) address=$(curl -fsS4 --max-time 15 https://checkip.amazonaws.com) ;;
+esac
+python3 - "$address" "${networks[@]}" <<'EOF' || exit 1
+import ipaddress, sys
+try:
+    if sys.argv[1]:
+        ipaddress.IPv4Address(sys.argv[1])
+    for network in sys.argv[2:]:
+        if "/" not in network:
+            raise ValueError(f"{network}: write it as 192.168.1.0/24")
+        ipaddress.IPv4Network(network)
+except ValueError as e:
+    sys.exit(f"Error: {e}")
+EOF
+jq -n --arg address "$address" '{address: $address, networks: $ARGS.positional}' \
+    --args "${networks[@]}" | pbx >/dev/null
+fwconsole reload -q
+# the SIP transports only read the addresses at the start
+fwconsole restart -q
+echo "Set. On the router forward UDP 5060 (or TCP 5061 for TLS) and UDP 10000-20000."

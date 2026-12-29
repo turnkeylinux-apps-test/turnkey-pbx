@@ -1,0 +1,6 @@
+User panel:     https://$ipaddr
+Administration: https://$ipaddr/admin (user admin, local network)
+SIP phones:     $ipaddr (UDP and TCP 5060, TLS 5061)
+Webmin:         https://$ipaddr:12321
+Adminer:        https://$ipaddr:12322
+SSH/SFTP:       root@$ipaddr (port 22)
