@@ -79,6 +79,13 @@ Changes to the original programs
   ``overlay/usr/local/lib/turnkey-pbx/asterisk-patches``.
 - The FreePBX modules are the original signed ones, without changes.
 
+Sounds
+------
+
+Italian voices: Carlo Flora, http://www.segreterietelefoniche.it. Music on hold:
+OpSound artists, named in ``/var/lib/asterisk/moh``. Both have the licence Creative
+Commons Attribution-ShareAlike 3.0.
+
 Trademarks
 ----------
 

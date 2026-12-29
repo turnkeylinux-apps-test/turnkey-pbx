@@ -68,9 +68,20 @@ grep -q 'You have successfully installed FreePBX' /tmp/install.log
 cd /
 fwconsole ma upgradeall
 fwconsole ma downloadinstall "${MODULES[@]}"
-# its correction GHSA-7wg2-66mh-g7mg is not yet in the stable list
-fwconsole ma downloadinstall pinsets --edge
-fwconsole sounds --install it
+
+# 17.0.4 corrects GHSA-7wg2-66mh-g7mg, but it is not yet in the list of modules:
+# taken from the same server, with the same signature
+curl -fsSL --retry 3 -o /tmp/pinsets.gpg \
+    https://mirror.freepbx.org/modules/packages/pinsets/pinsets-17.0.4.tgz.gpg
+gpgv --keyring $LIB/freepbx-modules.gpg -o /tmp/pinsets.tgz /tmp/pinsets.gpg
+runuser -u asterisk -- tar -xzf /tmp/pinsets.tgz -C $WEB/admin/modules
+rm /tmp/pinsets.{gpg,tgz}
+fwconsole ma install pinsets
+
+# Italian voices of Carlo Flora, Creative Commons BY-SA 3.0: the command shows
+# this licence and asks to accept it
+echo y | fwconsole sounds --install it
+[[ -n $(find /var/lib/asterisk/sounds/it -name 'vm-*' -print -quit) ]]
 
 # music on hold: OpSound, Creative Commons BY-SA 3.0 (credits in the archive)
 MOH=asterisk-moh-opsound-wav-2.03.tar.gz
