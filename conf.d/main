@@ -134,6 +134,17 @@ service mariadb stop
 service mariadb start
 service mariadb stop
 
+# what stays behind (PM2, agents of GnuPG) would keep /proc of the build mounted.
+# The processes of the machine that builds are visible too: only those in here
+for process in /proc/[0-9]*; do
+    if [[ $process/root -ef / ]] && grep -qE \
+            '^(PM2|node|gpg-agent|dirmngr|keyboxd|asterisk|safe_asterisk|mariadbd|php)' \
+            $process/comm 2>/dev/null; then
+        echo "left behind: $(tr '\0' ' ' <$process/cmdline)"
+        kill -9 ${process#/proc/} || true
+    fi
+done
+
 # --- web server; Adminer stays with the PHP module of Apache
 a2enmod proxy_fcgi rewrite expires headers
 a2dissite 000-default || true
