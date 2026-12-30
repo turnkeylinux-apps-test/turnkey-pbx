@@ -69,14 +69,14 @@ restore() {
     tar -C / -xpf "$name/files.tar.zst"
     zstd -dc "$name/asterisk.sql.zst" | mariadb
     systemctl start php8.3-fpm freepbx
-    fwconsole reload -q
+    /usr/local/lib/turnkey-pbx/reload
 }
 
 healthy() {
     # TURNKEY_PBX_FAIL=1 is for the acceptance test of the way back
     [[ -z ${TURNKEY_PBX_FAIL:-} ]] || return 1
     local modules page _
-    fwconsole reload -q || return 1
+    /usr/local/lib/turnkey-pbx/reload || return 1
     for _ in {1..20}; do
         runuser -u asterisk -- asterisk -rx 'core waitfullybooted' >/dev/null 2>&1 && break
         sleep 2

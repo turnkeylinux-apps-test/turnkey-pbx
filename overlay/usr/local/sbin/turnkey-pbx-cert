@@ -15,7 +15,7 @@ for _ in {1..10}; do
             | runuser -u asterisk -- php /usr/local/lib/turnkey-pbx/pbx.php certificate
         [[ ${1:-} == --no-reload ]] && exit 0
         if systemctl is-active -q freepbx; then
-            fwconsole reload -q
+            /usr/local/lib/turnkey-pbx/reload
             runuser -u asterisk -- asterisk -rx 'module reload http' >/dev/null
             fwconsole pm2 --restart ucp >/dev/null 2>&1 || true
         fi

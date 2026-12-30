@@ -39,7 +39,7 @@ except ValueError as e:
 EOF
 jq -n --arg address "$address" '{address: $address, networks: $ARGS.positional}' \
     --args "${networks[@]}" | pbx >/dev/null
-fwconsole reload -q
+/usr/local/lib/turnkey-pbx/reload
 # the SIP transports only read the addresses at the start
 systemctl restart freepbx
 echo "Set. On the router forward UDP 5060 (or TCP 5061 for TLS) and UDP 10000-20000."

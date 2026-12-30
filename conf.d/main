@@ -13,7 +13,7 @@ CACHE=/var/cache/turnkey-pbx
 WEB=/var/www/html
 export DEBIAN_FRONTEND=noninteractive HOME=/root
 
-chmod 755 $LIB/asterisk-build $LIB/freepbx-verify
+chmod 755 $LIB/{asterisk-build,freepbx-verify,reload}
 find /usr/local/sbin -name 'turnkey-pbx-*' -exec chmod 755 {} +
 
 # --- Asterisk
@@ -120,7 +120,7 @@ EOF
 chown asterisk:asterisk /etc/asterisk/freepbx_chown.conf
 install -o asterisk -g asterisk -m 640 /dev/null /var/log/asterisk/fail2ban
 install -o asterisk -g asterisk -m 640 /dev/null /var/log/asterisk/freepbx_security.log
-fwconsole reload
+$LIB/reload
 
 # --- nothing off, commercial, or with a bad signature
 fwconsole ma list | tee /tmp/modules

@@ -12,17 +12,17 @@ trap 'rm -f /usr/local/share/turnkey-pbx-test.php /run/turnkey-pbx-test-id' EXIT
 
 step del >/dev/null
 step make
-fwconsole reload -q
+/usr/local/lib/turnkey-pbx/reload
 touch /run/turnkey-pbx-test-start
 fwconsole backup --backup "$(</run/turnkey-pbx-test-id)" 2>&1 | tail -6
 file=$(find /var/spool/asterisk/backup -name '*.tar.gz' -newer /run/turnkey-pbx-test-start | tail -1)
 [[ -n $file ]] || fail "no backup"
 before=$(step show)
 step del | grep -q none || fail "extension not deleted"
-fwconsole reload -q
+/usr/local/lib/turnkey-pbx/reload
 
 fwconsole backup --restore "$file" 2>&1 | tail -12
-fwconsole reload -q
+/usr/local/lib/turnkey-pbx/reload
 [[ $(step show) == "$before" ]] || fail "extension not restored"
 endpoint=$(runuser -u asterisk -- asterisk -rx 'pjsip show endpoint 4199')
 grep -q 'Endpoint: *4199' <<<"$endpoint" || fail "extension not in the engine"

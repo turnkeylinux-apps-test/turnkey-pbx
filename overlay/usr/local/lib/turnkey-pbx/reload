@@ -1,0 +1,8 @@
+#!/bin/bash
+# Apply the configuration of FreePBX. "fwconsole reload" fails now and then for a
+# lock file of GnuPG that disappears while it looks at it: try again.
+for _ in 1 2 3; do
+    fwconsole reload -q && exit 0
+    sleep 3
+done
+exit 1
