@@ -5,4 +5,6 @@ StartLimitIntervalSec=0
 
 [Service]
 Type=oneshot
+# never end the PM2 of FreePBX, if started from here
+KillMode=process
 ExecStart=/usr/local/sbin/turnkey-pbx-panel
