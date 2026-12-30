@@ -1,0 +1,8 @@
+[Unit]
+Description=Watch the accounts of the telephone engine for the user panel
+
+[Path]
+PathChanged=/etc/asterisk/manager_additional.conf
+
+[Install]
+WantedBy=multi-user.target

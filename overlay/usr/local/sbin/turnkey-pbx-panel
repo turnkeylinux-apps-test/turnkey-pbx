@@ -1,0 +1,9 @@
+#!/bin/bash
+# The user panel signs in to the telephone engine: after a restore FreePBX leaves
+# in its settings a password that is not the one of the engine. Put it right.
+set -euo pipefail
+
+changed=$(runuser -u asterisk -- php /usr/local/lib/turnkey-pbx/pbx.php panel-sync </dev/null)
+if [[ $changed == changed ]] && systemctl is-active -q freepbx; then
+    fwconsole pm2 --restart ucp >/dev/null 2>&1 || true
+fi

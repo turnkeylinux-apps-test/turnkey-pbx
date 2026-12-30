@@ -30,4 +30,13 @@ if fwconsole ma list | grep -E '\| (Broken|Disabled|Not Installed)'; then fail "
 for page in admin/config.php ucp/index.php; do
     curl -fsSk -o /dev/null https://127.0.0.1/$page || fail "page $page"
 done
+# the server of the user panel starts again and again if it cannot sign in
+panel() { ss -Hltnp 'sport = :8003' | grep -oE 'pid=[0-9]+' | head -1; }
+for _ in {1..15}; do
+    pid=$(panel || true)
+    sleep 5
+    [[ -n $pid && $(panel || true) == "$pid" ]] && break
+    pid=
+done
+[[ -n $pid ]] || fail "server of the user panel"
 echo "backup: all right"

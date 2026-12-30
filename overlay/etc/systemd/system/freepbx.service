@@ -3,6 +3,8 @@ Description=Asterisk and FreePBX
 Wants=network-online.target
 After=network-online.target mariadb.service
 Requires=mariadb.service
+# not before the first boot has made the secrets of this machine
+ConditionPathExists=/var/lib/turnkey-pbx/secrets-done
 
 [Service]
 Type=oneshot

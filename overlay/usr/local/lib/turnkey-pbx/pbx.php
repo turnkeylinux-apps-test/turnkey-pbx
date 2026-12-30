@@ -82,6 +82,16 @@ case 'panel':       // new account of the user panel in the engine
     $pbx->Ucp->setupUcpAmiManager();
     break;
 
+case 'panel-sync':  // the panel uses the account that the engine has
+    foreach ($pbx->Manager->list_managers() as $manager) {
+        if ($manager['name'] === 'ucp_events'
+                && $manager['secret'] !== $pbx->Config->get('UCPMGRPASS')) {
+            $pbx->Config->set_conf_values(['UCPMGRPASS' => $manager['secret']], true, true);
+            echo "changed\n";
+        }
+    }
+    break;
+
 case 'vulnerable':  // modules with known security faults; code 1 if any
     $modules = module_functions::create();
     $modules->getonlinexml();

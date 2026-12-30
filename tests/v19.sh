@@ -35,6 +35,16 @@ for port in 5061 8089; do
     [[ $(shown $port) == "$(shown 443)" ]] || fail "certificate on port $port"
 done
 
+# the server of the user panel starts again and again if it cannot sign in
+panel() { ss -Hltnp 'sport = :8003' | grep -oE 'pid=[0-9]+' | head -1; }
+for _ in {1..15}; do
+    pid=$(panel || true)
+    sleep 5
+    [[ -n $pid && $(panel || true) == "$pid" ]] && break
+    pid=
+done
+[[ -n $pid ]] || fail "server of the user panel"
+
 # ports: these only on this machine
 listen=$(ss -Hltnu | awk '{print $1, $5}')
 grep -E ':(3306|5038|8001|8088|4573)$' <<<"$listen" \

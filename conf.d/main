@@ -161,6 +161,7 @@ apache2ctl configtest
 # one at a time: the systemctl of the build only takes the first name
 systemctl enable freepbx.service
 systemctl enable turnkey-pbx-cert.path
+systemctl enable turnkey-pbx-panel.path
 systemctl enable php8.3-fpm.service
 
 # --- backup

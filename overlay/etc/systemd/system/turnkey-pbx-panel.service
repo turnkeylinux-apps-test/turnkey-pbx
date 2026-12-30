@@ -1,0 +1,8 @@
+[Unit]
+Description=Give the user panel its password for the telephone engine
+# after a restore FreePBX leaves two different ones
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/turnkey-pbx-panel
