@@ -69,6 +69,9 @@ case 'sip':         // {"udp": true, "tcp": true, "tls": true}
         }
     }
     $pbx->Sipsettings->setConfig('binds', $binds);
+    // "default" means TLS 1.0, which OpenSSL refuses; the phones have no certificate
+    $pbx->Sipsettings->setConfig('method', 'tlsv1_2');
+    $pbx->Sipsettings->setConfig('verify_client', 'no');
     break;
 
 case 'panel':       // new account of the user panel in the engine

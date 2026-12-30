@@ -6,8 +6,10 @@ PHP_UPLOAD_MAX_FILESIZE = 50M
 PHP_POST_MAX_SIZE = 55M
 PHP_MAX_EXECUTION_TIME = 120
 
-WEBMIN_FW_TCP_INCOMING = 22 80 443 5060 5061 8003 8089 12321 12322
+include $(FAB_PATH)/common/mk/turnkey/lamp.mk
+
+# after lamp.mk, which sets its own list
+WEBMIN_FW_TCP_INCOMING += 5060 5061 8003 8089
 WEBMIN_FW_UDP_INCOMING = 5060 10000:20000
 
-include $(FAB_PATH)/common/mk/turnkey/lamp.mk
 include $(FAB_PATH)/common/mk/turnkey.mk

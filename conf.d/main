@@ -111,6 +111,13 @@ grep -q '^bindaddr = 127.0.0.1' /etc/asterisk/manager.conf
 sed -i 's|^Socket=.*|Socket=/run/mysqld/mysqld.sock|' /etc/odbc.ini
 grep -q /run/mysqld /etc/odbc.ini
 echo 'fail2ban => notice,security' >/etc/asterisk/logger_logfiles_custom.conf
+# passwords of the phones and private keys: not for the other users
+cat >/etc/asterisk/freepbx_chown.conf <<EOF
+[custom]
+dir = /etc/asterisk, 0750, asterisk, asterisk
+dir = /etc/asterisk/keys, 0750, asterisk, asterisk
+EOF
+chown asterisk:asterisk /etc/asterisk/freepbx_chown.conf
 install -o asterisk -g asterisk -m 640 /dev/null /var/log/asterisk/fail2ban
 install -o asterisk -g asterisk -m 640 /dev/null /var/log/asterisk/freepbx_security.log
 fwconsole reload
@@ -169,6 +176,10 @@ EOF
 rm -rf /usr/local/src/freepbx /root/.gnupg /root/.npm /var/lib/asterisk/.npm \
     /var/lib/asterisk/.pm2/logs/* /tmp/install.log /tmp/modules \
     /etc/asterisk/keys/integration /etc/asterisk/keys/*.{key,crt,pem,csr,cfg}
+# "fwconsole backup" makes it with the group root, then the user panel is not
+# installed any more: with setgid the group is always the right one
+install -d -o asterisk -g asterisk -m 2775 /var/lib/asterisk/.npm
+chmod 750 /etc/asterisk
 find /var/log/asterisk -type f -exec truncate -s 0 {} +
 if [[ -n $ADDRESS ]] && grep -rlF -- "$ADDRESS" /etc /var/lib /var/log /var/spool $WEB; then
     echo "the public address of the build is still there" >&2

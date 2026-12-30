@@ -18,8 +18,14 @@ RELEASES=https://downloads.asterisk.org/pub/telephony/asterisk/releases
 FILES=(etc/asterisk etc/freepbx.conf etc/amportal.conf etc/odbc.ini
     var/www/html var/lib/asterisk var/spool/cron/crontabs/asterisk)
 
-exec 9>/run/lock/turnkey-pbx-update
-flock -n 9 || { echo "another update is running" >&2; exit 1; }
+# one at a time; -o: what the update starts does not keep the lock
+if [[ ${TURNKEY_PBX_LOCK:-} != "$$" ]]; then
+    code=0
+    TURNKEY_PBX_LOCK=$$ flock -n -o -E 75 /run/lock/turnkey-pbx-update \
+        bash -c 'TURNKEY_PBX_LOCK=$$ exec "$0" "$@"' "$0" "$@" || code=$?
+    [[ $code -ne 75 ]] || echo "another update is running" >&2
+    exit $code
+fi
 
 package() { dpkg-query -W -f '${Version}' turnkey-pbx-engine; }
 current() { package | sed 's/-.*//'; }
@@ -53,7 +59,8 @@ restore() {
     [[ -n $name ]] || { echo "no saved state" >&2; exit 1; }
     echo "Going back to the state of $(basename "$name")..."
     tar -tf "$name/files.tar.zst" >/dev/null
-    systemctl stop freepbx
+    # PHP too: it holds the directories that are replaced
+    systemctl stop freepbx php8.3-fpm
     if [[ $(package) != "$(<"$name/engine")" ]]; then
         dpkg -i "$name"/turnkey-pbx-engine_*.deb
     fi
@@ -61,7 +68,7 @@ restore() {
     rm -rf /var/www/html/admin /var/www/html/ucp /etc/asterisk
     tar -C / -xpf "$name/files.tar.zst"
     zstd -dc "$name/asterisk.sql.zst" | mariadb
-    systemctl start freepbx
+    systemctl start php8.3-fpm freepbx
     fwconsole reload -q
 }
 
@@ -98,7 +105,7 @@ finish() {
 modules() { fwconsole ma upgradeall && fwconsole chown -q; }
 
 engine() {
-    dpkg -i $CACHE/turnkey-pbx-engine_"$1"-*_amd64.deb && fwconsole restart -q
+    dpkg -i $CACHE/turnkey-pbx-engine_"$1"-*_amd64.deb && systemctl restart freepbx
 }
 
 case ${1:---check} in
@@ -119,7 +126,7 @@ case ${1:---check} in
     fi
     echo "Compiling Asterisk $version: up to half an hour. The phones keep working."
     rm -f $CACHE/turnkey-pbx-engine_"$version"-*_amd64.deb
-    $LIB/asterisk-build "$version" $CACHE
+    nice $LIB/asterisk-build "$version" $CACHE
     save
     finish engine "$version"
     ;;

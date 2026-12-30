@@ -23,6 +23,18 @@ grep -qF -- "$TKL_TEST_APP_PASS" /var/log/inithooks.log && fail "password in the
 cmp -s <(openssl x509 -noout -pubkey -in /usr/local/share/ca-certificates/cert.crt) \
     <(openssl x509 -noout -pubkey -in /etc/asterisk/keys/integration/webserver.crt) || fail "certificate"
 
+runuser -u nobody -- test -r /etc/asterisk/keys/turnkey.key && fail "private key readable"
+
+# the same certificate for web, phones and browser phones
+shown() {
+    openssl s_client -connect 127.0.0.1:"$1" </dev/null 2>/dev/null \
+        | openssl x509 -noout -fingerprint -sha256 2>/dev/null || true
+}
+[[ -n $(shown 443) ]] || fail "no certificate on 443"
+for port in 5061 8089; do
+    [[ $(shown $port) == "$(shown 443)" ]] || fail "certificate on port $port"
+done
+
 # ports: these only on this machine
 listen=$(ss -Hltnu | awk '{print $1, $5}')
 grep -E ':(3306|5038|8001|8088|4573)$' <<<"$listen" \
@@ -30,6 +42,9 @@ grep -E ':(3306|5038|8001|8088|4573)$' <<<"$listen" \
 for port in 'tcp .*:80' 'tcp .*:443' 'udp 0.0.0.0:5060' 'tcp 0.0.0.0:5060' 'tcp 0.0.0.0:5061' \
         'tcp .*:8003' 'tcp .*:8089'; do
     grep -qE "^$port$" <<<"$listen" || fail "port closed: $port"
+done
+for port in 5060 5061 8003 8089; do
+    grep -q -- "-p tcp .*--dport $port -j ACCEPT" /etc/iptables/rules.v4 || fail "firewall: $port"
 done
 jails=$(fail2ban-client status)
 for jail in pbx-sip pbx-web sshd; do

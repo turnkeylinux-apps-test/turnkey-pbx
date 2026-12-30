@@ -36,6 +36,7 @@ for name in "$FILE" "$FILE.asc"; do
 done
 gpgv --keyring "$LIB/asterisk-release.gpg" "$FILE.asc" "$FILE"
 
+apt-get update -q >/dev/null
 apt-get install -y -q --no-install-recommends build-essential pkg-config \
     patch bzip2 xz-utils libcap-dev libcurl4-openssl-dev libedit-dev \
     libical-dev libjansson-dev libneon27-dev libogg-dev libspandsp-dev \
